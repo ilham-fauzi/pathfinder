@@ -573,6 +573,7 @@ final class VaultSyncManager {
             blocked = nil
             offlineSince = nil
             offlineNotified = false
+            pump()
         } catch let e as VaultError {
             apply(e)
         } catch {

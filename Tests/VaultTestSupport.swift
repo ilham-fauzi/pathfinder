@@ -29,6 +29,8 @@ final class FakeVault: @unchecked Sendable {
     var pieceMaxBytes: Int64 = 8 * 1_048_576
     var chunkSize: Int64 = 262_144
     var finishProcessing = 0
+    var finishSizeOverride: Int64?
+    var latency: TimeInterval = 0
     var onPatch: ((FakeVault, Int64) -> Void)?
 
     var accessTokens: [String: (family: String, expires: Date)] = [:]
@@ -121,7 +123,7 @@ final class FakeVault: @unchecked Sendable {
             up.finished = (item, dup)
             uploads[up.id] = up
             if finishProcessing > 0 { finishProcessing -= 1; return json(202, ["state": "processing"]) }
-            return (dup ? 200 : 201, ["Content-Type": "application/json"], data(["state": "done", "item_id": item, "duplicate": dup, "size": up.size]))
+            return (dup ? 200 : 201, ["Content-Type": "application/json"], data(["state": "done", "item_id": item, "duplicate": dup, "size": finishSizeOverride ?? up.size]))
         }
         switch method {
         case "GET", "HEAD":
@@ -182,10 +184,13 @@ final class FakeVaultProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
             return
         }
-        let resp = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
-        client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: data)
-        client?.urlProtocolDidFinishLoading(self)
+        let deliver = { [self] in
+            let resp = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+            client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        if server.latency > 0 { DispatchQueue.global().asyncAfter(deadline: .now() + server.latency) { deliver() } } else { deliver() }
     }
     override func stopLoading() {}
 }
