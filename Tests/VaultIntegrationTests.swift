@@ -82,14 +82,16 @@ final class VaultIntegrationTests: XCTestCase {
         return text
     }
 
-    func startServer(extra: [String] = []) throws {
+    func startServer(extra: [String] = [], scheme: String = "http") throws {
         let p = Process(); p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = ["serve", vault.path, "--addr", "127.0.0.1:\(port)", "--enable-upload", "--require-session", "--no-ephemeral-token", "--password-file", passwordFile.path] + extra
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         try p.run(); server = p
         let end = Date().addingTimeInterval(20)
         while Date() < end {
-            if let url = URL(string: "http://127.0.0.1:\(port)/api/v1/health"), (try? Data(contentsOf: url)) != nil { return }
+            if scheme == "http", let url = URL(string: "http://127.0.0.1:\(port)/api/v1/health"), (try? Data(contentsOf: url)) != nil { return }
+            if scheme == "https" { let fd = socket(AF_INET, SOCK_STREAM, 0); var a = sockaddr_in(); a.sin_len = UInt8(MemoryLayout<sockaddr_in>.size); a.sin_family = sa_family_t(AF_INET); a.sin_port = in_port_t(port).bigEndian; a.sin_addr.s_addr = inet_addr("127.0.0.1")
+                let r = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }; close(fd); if r == 0 { Thread.sleep(forTimeInterval: 0.3); return } }
             Thread.sleep(forTimeInterval: 0.1)
         }
         XCTFail("server did not start")
@@ -288,6 +290,37 @@ final class VaultIntegrationTests: XCTestCase {
         print("[integration] revoked token -> tokenRejected (session could not be renewed)")
     }
 
+    func testSelfSignedHTTPSWithPinnedFingerprint() async throws {
+        stopServer()
+        try startServer(extra: ["--tls-self-signed"], scheme: "https")
+        // The fingerprint the way an operator would read it: openssl, independent of the app's code.
+        let sh = Process(); sh.executableURL = URL(fileURLWithPath: "/bin/sh")
+        sh.arguments = ["-c", "echo | openssl s_client -connect 127.0.0.1:\(port) 2>/dev/null | openssl x509 -noout -fingerprint -sha256"]
+        let pipe = Pipe(); sh.standardOutput = pipe; try sh.run()
+        let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self); sh.waitUntilExit()
+        let pin = try XCTUnwrap(VaultAddress.normalizedFingerprint(text.components(separatedBy: "=").last ?? ""), text)
+        let port = self.port
+        func api(pin: String?) -> VaultAPI {
+            let creds = MemoryCredentials(); creds.setToken(token)
+            let client = VaultClient(baseURL: { URL(string: "https://127.0.0.1:\(port)")! }, pin: { pin })
+            return VaultAPI(client: client, session: VaultSession(client: client, store: creds))
+        }
+        // No pin: a self-signed certificate is not trusted, and the fingerprint is offered for confirmation.
+        do { _ = try await api(pin: nil).serverInfo(); XCTFail() } catch {
+            guard case .untrustedCertificate(let fp)? = error as? VaultError else { return XCTFail("\(error)") }
+            XCTAssertEqual(VaultAddress.normalizedFingerprint(fp), pin, "offered fingerprint equals openssl's")
+        }
+        // Right pin: works, and uploads go through.
+        let ok = api(pin: pin)
+        let info = try await ok.serverInfo(); XCTAssertEqual(info.role, "uploader")
+        // Wrong pin: refused, with the fingerprint that was actually seen.
+        do { _ = try await api(pin: String(repeating: "ab", count: 32)).serverInfo(); XCTFail() } catch {
+            guard case .certificateMismatch(let seen)? = error as? VaultError else { return XCTFail("\(error)") }
+            XCTAssertEqual(VaultAddress.normalizedFingerprint(seen), pin)
+        }
+        print("[integration] self-signed HTTPS: no pin -> untrusted (fingerprint offered, equals openssl's); correct pin -> OK; wrong pin -> certificateMismatch")
+    }
+
     func testUploadsOffAndOfflineServerAreReported() async throws {
         stopServer()
         try startServer()   // uploads on
@@ -360,4 +393,54 @@ private final class MemorySampler: @unchecked Sendable {
         }
     }
     func stop() -> Double { lock.lock(); running = false; let p = max(peak, Self.residentMB()); lock.unlock(); return p }
+}
+
+/// The same flow through Pathfinder's own SSH tunnel (`-L`), against a throw-away sshd on 127.0.0.1.
+/// Needs VAULT_INTEGRATION=1, VAULT_SSH_PORT, VAULT_SSH_KEY, VAULT_SSH_REMOTE_PORT (the port vaultvid serves on),
+/// VAULT_TOKEN, and should be run with CFFIXED_USER_HOME pointing at a scratch home so the real
+/// known_hosts and preferences are not touched.
+@MainActor
+final class VaultSSHTunnelIntegrationTests: XCTestCase {
+    func testUploadThroughRealSSHTunnel() async throws {
+        let env = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(env["VAULT_INTEGRATION"] == "1" && env["VAULT_SSH_PORT"] != nil && env["CFFIXED_USER_HOME"] != nil, "needs the local sshd setup")
+        let sshPort = Int(env["VAULT_SSH_PORT"]!)!, remote = Int(env["VAULT_SSH_REMOTE_PORT"]!)!, token = env["VAULT_TOKEN"]!
+        let localPort = 18777
+
+        // Trust the throw-away host key the way the app would after the person confirmed the fingerprint.
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pathfinder", isDirectory: true)
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        let scan = Process(); scan.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keyscan"); scan.arguments = ["-p", "\(sshPort)", "127.0.0.1"]
+        let pipe = Pipe(); scan.standardOutput = pipe; scan.standardError = FileHandle.nullDevice
+        try scan.run(); let keys = pipe.fileHandleForReading.readDataToEndOfFile(); scan.waitUntilExit()
+        try keys.write(to: support.appendingPathComponent("known_hosts"))
+
+        let d = UserDefaults.standard
+        d.set("sshTunnel", forKey: "vault.mode"); d.set("127.0.0.1", forKey: "vault.ssh.host"); d.set(sshPort, forKey: "vault.ssh.port")
+        d.set(NSUserName(), forKey: "vault.ssh.user"); d.set(localPort, forKey: "vault.ssh.localPort"); d.set(remote, forKey: "vault.ssh.remotePort")
+        d.set("localKey", forKey: "vault.ssh.auth"); d.set(env["VAULT_SSH_KEY"]!, forKey: "vault.ssh.keyPath")
+        let settings = VaultSettings()
+        let transport = LiveVaultTransport(settings: settings)
+        defer { transport.closeNow() }
+
+        let creds = MemoryCredentials(); creds.setToken(token)
+        let client = VaultClient(baseURL: { try VaultConnectionConfig.baseURL() })
+        let api = VaultAPI(client: client, session: VaultSession(client: client, store: creds))
+        let manager = VaultSyncManager(ledger: try VaultLedger(url: nil), api: api, transport: transport, options: { VaultSyncOptions() })
+
+        let steps = await manager.testConnection(tunnelNeeded: true)
+        print("[integration-ssh] test steps: " + steps.map { "\($0.title)=\($0.result)" }.joined(separator: "; "))
+        XCTAssertTrue(manager.connection.isOnline, "\(manager.connection)")
+
+        let dir = TempDir.make("ssh"); defer { try? FileManager.default.removeItem(at: dir) }
+        var head = Data([0, 0, 0, 0x18]); head.append(Data("ftypisom".utf8)); head.append(Data([0, 0, 2, 0])); head.append(Data("isomiso2".utf8))
+        let f = dir.appendingPathComponent("via tunnel.mp4"); try (head + Data(repeating: 7, count: 3_000_000)).write(to: f)
+        let st = VaultFileStat.of(path: f.path)!
+        manager.enqueue([VaultCandidate(path: f.path, size: st.size, mtimeMs: st.mtimeMs)], source: .manual)
+        let end = Date().addingTimeInterval(60)
+        while manager.items.first?.status != .done && Date() < end { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(manager.items.first?.status, .done)
+        print("[integration-ssh] 3 MB uploaded through the SSH tunnel to 127.0.0.1:\(localPort) -> sshd -> vaultvid:\(remote); item \(manager.ledger.all().first?.itemID ?? "?")")
+        manager.stop()
+    }
 }
