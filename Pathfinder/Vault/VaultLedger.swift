@@ -39,19 +39,21 @@ struct VaultLedgerEntry: Identifiable, Equatable, Sendable {
     var deleteAfter: Date?
     var deletedAt: Date?
     var deleteHow: String?
+    /// Name to use in the vault when it differs from the file name (a download saved under a disguised extension).
+    var nameOverride: String?
 
     init(id: String = UUID().uuidString, path: String, size: Int64, mtimeMs: Int64, hash: String? = nil,
          status: VaultEntryStatus = .pending, uploadID: String? = nil, itemID: String? = nil,
          source: VaultEntrySource = .manual, mode: VaultSyncMode = .copy, priority: Int = 0,
          createdAt: Date = Date(), updatedAt: Date = Date(), error: String? = nil,
-         deleteAfter: Date? = nil, deletedAt: Date? = nil, deleteHow: String? = nil) {
+         deleteAfter: Date? = nil, deletedAt: Date? = nil, deleteHow: String? = nil, nameOverride: String? = nil) {
         self.id = id; self.path = path; self.size = size; self.mtimeMs = mtimeMs; self.hash = hash
         self.status = status; self.uploadID = uploadID; self.itemID = itemID; self.source = source
         self.mode = mode; self.priority = priority; self.createdAt = createdAt; self.updatedAt = updatedAt
-        self.error = error; self.deleteAfter = deleteAfter; self.deletedAt = deletedAt; self.deleteHow = deleteHow
+        self.error = error; self.deleteAfter = deleteAfter; self.deletedAt = deletedAt; self.deleteHow = deleteHow; self.nameOverride = nameOverride
     }
 
-    var name: String { (path as NSString).lastPathComponent }
+    var name: String { nameOverride ?? (path as NSString).lastPathComponent }
 }
 
 /// Crash-safe history and queue on disk: SQLite in WAL mode, one transaction per change.
@@ -83,7 +85,7 @@ final class VaultLedger: @unchecked Sendable {
           id TEXT PRIMARY KEY, path TEXT NOT NULL, size INTEGER NOT NULL, mtime_ms INTEGER NOT NULL, hash TEXT,
           status TEXT NOT NULL, upload_id TEXT, item_id TEXT, source TEXT NOT NULL, mode TEXT NOT NULL,
           priority INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL, error TEXT,
-          delete_after REAL, deleted_at REAL, delete_how TEXT)
+          delete_after REAL, deleted_at REAL, delete_how TEXT, name_override TEXT)
         """)
         exec("CREATE INDEX IF NOT EXISTS entries_path ON entries(path)")
         exec("CREATE INDEX IF NOT EXISTS entries_status ON entries(status)")
@@ -103,8 +105,8 @@ final class VaultLedger: @unchecked Sendable {
         exec("BEGIN IMMEDIATE")
         var stmt: OpaquePointer?
         let sql = """
-        INSERT OR REPLACE INTO entries (id,path,size,mtime_ms,hash,status,upload_id,item_id,source,mode,priority,created,updated,error,delete_after,deleted_at,delete_how)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        INSERT OR REPLACE INTO entries (id,path,size,mtime_ms,hash,status,upload_id,item_id,source,mode,priority,created,updated,error,delete_after,deleted_at,delete_how,name_override)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { exec("ROLLBACK"); return }
         defer { sqlite3_finalize(stmt) }
@@ -115,7 +117,7 @@ final class VaultLedger: @unchecked Sendable {
             bind(stmt, 9, e.source.rawValue); bind(stmt, 10, e.mode.rawValue); sqlite3_bind_int(stmt, 11, Int32(e.priority))
             sqlite3_bind_double(stmt, 12, e.createdAt.timeIntervalSince1970); sqlite3_bind_double(stmt, 13, e.updatedAt.timeIntervalSince1970)
             bind(stmt, 14, e.error); bind(stmt, 15, e.deleteAfter?.timeIntervalSince1970); bind(stmt, 16, e.deletedAt?.timeIntervalSince1970)
-            bind(stmt, 17, e.deleteHow)
+            bind(stmt, 17, e.deleteHow); bind(stmt, 18, e.nameOverride)
             sqlite3_step(stmt)
         }
         exec("COMMIT")
@@ -180,7 +182,7 @@ final class VaultLedger: @unchecked Sendable {
                 uploadID: text(6), itemID: text(7), source: VaultEntrySource(rawValue: text(8) ?? "") ?? .manual,
                 mode: VaultSyncMode(rawValue: text(9) ?? "") ?? .copy, priority: Int(sqlite3_column_int(stmt, 10)),
                 createdAt: date(11) ?? Date(), updatedAt: date(12) ?? Date(), error: text(13),
-                deleteAfter: date(14), deletedAt: date(15), deleteHow: text(16)))
+                deleteAfter: date(14), deletedAt: date(15), deleteHow: text(16), nameOverride: text(17)))
         }
         return out
     }

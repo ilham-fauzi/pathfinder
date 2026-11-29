@@ -27,6 +27,8 @@ class QueueManager {
     @ObservationIgnored var onLog: ((LogEntry) -> Void)?
 
     @ObservationIgnored var onCompleted: ((DownloadItem) -> Void)?
+    /// A second listener (Vault Sync's "send after download"); never changes how downloads behave.
+    @ObservationIgnored var onCompletedAlso: ((DownloadItem) -> Void)?
     @ObservationIgnored var onFailed: ((DownloadItem) -> Void)?
     @ObservationIgnored weak var browserEngine: BrowserDownloadEngine?
     /// Downloads WebKit started on its own (a link or "Download Video"), stopped through these.
@@ -143,6 +145,11 @@ class QueueManager {
     }
 
     /// A download WebKit already started (it can't be queued); listed here so every download is in one place.
+    private func completed(_ item: DownloadItem) {
+        onCompleted?(item)
+        onCompletedAlso?(item)
+    }
+
     func addExternal(_ item: DownloadItem, cancel: @escaping () -> Void) {
         item.engine = .browser
         item.status = .downloading
@@ -160,7 +167,7 @@ class QueueManager {
             item.progress = 100
             item.outputPath = finalPath(path, for: item)
             item.completedAt = Date()
-            onCompleted?(item)
+            completed(item)
         } else {
             item.status = .failed
             item.error = error
@@ -340,7 +347,7 @@ class QueueManager {
                 item.outputPath = finalPath(path, for: item)
                 item.completedAt = Date()
                 save()
-                onCompleted?(item)
+                completed(item)
             case .error(let msg) where item.browserFallback && browserEngine != nil:
                 // Refused by yt-dlp (token bound to the page, 403…): fetch it the way the site's player does.
                 onLog?(LogEntry(timestamp: Date(), level: .warning, message: "yt-dlp failed (\(msg)); trying through the browser"))
@@ -390,7 +397,7 @@ class QueueManager {
             item.completedAt = Date()
             item.speed = nil
             item.eta = nil
-            onCompleted?(item)
+            completed(item)
         } catch is CancellationError {
             // Paused or cancelled: the status was already set by pause()/cancel().
         } catch {

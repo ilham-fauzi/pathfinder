@@ -15,8 +15,8 @@ struct VPNSettingsView: View {
     @State private var copied: String?
 
     var body: some View {
-        let s = tunnel.settings
-        @Bindable var v = tunnel.settings
+        let s = tunnel.vpnSettings
+        @Bindable var v = tunnel.vpnSettings
         Form {
             Section {
                 TextField("Server address", text: $v.host, prompt: Text("203.0.113.10 or vpn.example.com"))
