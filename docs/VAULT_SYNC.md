@@ -1,6 +1,6 @@
 # Vault Sync (v0.3.0)
 
-Vault Sync sends video and audio files from this Mac to an encrypted [vaultvid](https://github.com/ilham-fauzi/vaultvid) server. One direction only: Mac → vault. Pathfinder never deletes anything in the vault.
+Vault Sync sends video and audio files from this Mac to an encrypted vaultvid server. One direction only: Mac → vault. Pathfinder never deletes anything in the vault.
 
 ## Server setup (vaultvid ≥ 0.5.0)
 

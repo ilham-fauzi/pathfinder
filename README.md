@@ -190,7 +190,7 @@ The VPN feature runs `ssh -D` as a child process, creating a local SOCKS5 proxy 
 
 ### Vault Sync
 
-Sends files from this Mac to a [vaultvid](https://github.com/ilham-fauzi/vaultvid) server. Full guide, security notes and troubleshooting: [docs/VAULT_SYNC.md](docs/VAULT_SYNC.md).
+Sends files from this Mac to a vaultvid server. Full guide, security notes and troubleshooting: [docs/VAULT_SYNC.md](docs/VAULT_SYNC.md).
 
 1. On the server: `vaultvid serve <vault> --addr 127.0.0.1:8765 --enable-upload --require-session` and `vaultvid token create <vault> --name my-mac --role uploader`.
 2. In **Settings → Vault** choose *Through an SSH tunnel* (server address, user, key; the port vaultvid listens on) or *Directly over HTTPS* (address, and confirm the certificate fingerprint if it is self-signed). Paste the token and press **Test connection**.
