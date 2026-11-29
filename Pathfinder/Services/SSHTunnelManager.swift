@@ -48,6 +48,8 @@ protocol SSHTunnelConfig: AnyObject {
     var localKeyPath: String { get }
     var proxyURL: String { get }
     var missingField: String? { get }
+    /// nil: a SOCKS proxy (VPN). A port: forward the local port to that port on the server's own loopback (Vault Sync).
+    var forwardRemotePort: Int? { get }
     func secret(_ kind: TunnelSecret) -> String?
 }
 
@@ -61,6 +63,7 @@ enum TunnelForward: Equatable {
 }
 
 extension VPNSettings: SSHTunnelConfig {
+    var forwardRemotePort: Int? { nil }
     func secret(_ kind: TunnelSecret) -> String? {
         switch kind {
         case .privateKey: return KeychainStore.get(Account.privateKey)
@@ -87,7 +90,7 @@ final class SSHTunnelManager {
     private(set) var isTesting = false
 
     @ObservationIgnored let settings: any SSHTunnelConfig
-    @ObservationIgnored let forward: TunnelForward
+    @ObservationIgnored var forward: TunnelForward { settings.forwardRemotePort.map { .local(remotePort: $0) } ?? .socks }
     /// The VPN feature's settings (the VPN screens only ever see the tunnel built from them).
     var vpnSettings: VPNSettings { settings as! VPNSettings }
     /// Called with (vpn required, proxy URL when connected) whenever either changes.
@@ -100,9 +103,8 @@ final class SSHTunnelManager {
     @ObservationIgnored private var reconnectAttempts = 0
     @ObservationIgnored private var output = OutputCollector()
 
-    init(settings: any SSHTunnelConfig, forward: TunnelForward = .socks) {
+    init(settings: any SSHTunnelConfig) {
         self.settings = settings
-        self.forward = forward
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.killProcess() }

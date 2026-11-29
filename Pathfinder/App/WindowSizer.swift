@@ -18,6 +18,7 @@ struct WindowSizer: NSViewRepresentable {
         switch state.section {
         case .player: return NSSize(width: 560, height: 300)
         case .settings: return NSSize(width: 700, height: 480)
+        case .vault: return NSSize(width: 760, height: 520)
         case .browser: return large
         case .downloader:
             guard state.mode == .simple else { return large }

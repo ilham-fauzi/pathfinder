@@ -603,6 +603,13 @@ final class VaultSyncManager {
         }
     }
 
+    /// The token, address or mode changed: drop the old session so the next request signs in again.
+    func credentialsChanged() async {
+        await api.session.forget()
+        connection = .unknown
+        blocked = nil
+    }
+
     /// The "Test connection" button: a step by step report.
     func testConnection(tunnelNeeded: Bool) async -> [VaultTestStep] {
         var steps: [VaultTestStep] = []

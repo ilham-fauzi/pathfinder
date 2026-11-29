@@ -6,6 +6,7 @@ struct TrayPopoverView: View {
     @Environment(TrayController.self) private var tray
     @Environment(QueueManager.self) private var queue
     @Environment(SettingsStore.self) private var settings
+    @Environment(VaultSyncManager.self) private var vault
     @State private var link = ""
 
     /// The panel shows at most this many downloads and recent files; "See all" opens the window.
@@ -26,6 +27,7 @@ struct TrayPopoverView: View {
                 if let clip = tray.clipboardLink { clipboardCard(clip) }
                 downloading
                 if !tray.recentItems.isEmpty { recent }
+                vaultRow
             }
             .padding(.horizontal, 20).padding(.vertical, 16)
             Divider()
@@ -196,6 +198,38 @@ struct TrayPopoverView: View {
             } else {
                 ForEach(tray.pending.prefix(maxActive)) { PendingCard(item: $0) }
                 ForEach(active.prefix(max(0, maxActive - tray.pending.count))) { TrayDownloadCard(item: $0) }
+            }
+        }
+    }
+
+    // MARK: Vault
+
+    @ViewBuilder private var vaultRow: some View {
+        let s = vault.summary
+        let busy = s.active + s.waiting + s.paused
+        if busy > 0 || vault.isPaused {
+            VStack(alignment: .leading, spacing: 6) {
+                sectionTitle("Vault")
+                HStack(spacing: 10) {
+                    Image(systemName: "externaldrive.badge.icloud").foregroundStyle(Theme.accentText)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(vault.isPaused ? "Paused · \(busy) waiting" : "\(busy) file\(busy == 1 ? "" : "s") to send")
+                            .font(.system(size: 13, weight: .semibold))
+                        if let blocked = vault.blocked {
+                            Text(blocked).font(.system(size: 12)).foregroundStyle(Theme.warnText).lineLimit(2)
+                        } else if s.averageSpeed > 1 {
+                            Text(VaultFormat.speed(s.averageSpeed)).font(.system(size: 12)).foregroundStyle(Theme.text2)
+                        }
+                    }
+                    Spacer()
+                    Button { vault.isPaused ? vault.resumeAll() : vault.pauseAll() } label: {
+                        Image(systemName: vault.isPaused ? "play.fill" : "pause.fill")
+                    }
+                    .buttonStyle(IconButtonStyle())
+                    .accessibilityLabel(vault.isPaused ? "Resume Vault Sync" : "Pause Vault Sync")
+                }
+                .padding(12)
+                .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 10))
             }
         }
     }

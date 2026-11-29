@@ -35,6 +35,7 @@ final class VaultTunnelSettings: SSHTunnelConfig {
     var hasLocalKeyPassphrase: Bool = KeychainStore.has(Account.localKeyPassphrase, service: VaultTunnelSettings.service)
 
     var proxyURL: String { "" }
+    var forwardRemotePort: Int? { remotePort }
 
     var missingField: String? {
         if host.trimmingCharacters(in: .whitespaces).isEmpty { return "Enter the SSH server address." }
