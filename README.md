@@ -27,6 +27,7 @@
   - [Downloader](#downloader)
   - [Browsing lists of videos](#browsing-lists-of-videos)
   - [VPN through your own server](#vpn-through-your-own-server)
+  - [Vault Sync](#vault-sync)
   - [Browser (Beta)](#browser-beta)
 - [Settings and data locations](#settings-and-data-locations)
 - [Privacy and security](#privacy-and-security)
@@ -67,6 +68,12 @@ Two additions set it apart from a plain `yt-dlp` front end:
 - One-switch tunnel through your own SSH server, used only by this app.
 - Key-based or password login; secrets are stored in the macOS Keychain.
 - Fail-closed behaviour: while the VPN switch is on but not connected, nothing is sent over your normal network.
+
+**Vault Sync (send to your own vaultvid server)**
+- Move or copy videos from this Mac into an encrypted vaultvid vault, over an SSH tunnel or pinned HTTPS. See [docs/VAULT_SYNC.md](docs/VAULT_SYNC.md).
+- Resumable uploads with progress, speed and ETA; survives network drops, server restarts and app restarts.
+- Optional delete-after-upload (Trash by default) only after the server confirmed the exact bytes.
+- One-off sync with a preview, watched folders, and "send after download".
 
 **Browser (Beta)**
 - Browse any website inside the app; send video pages to the downloader with one click.
@@ -181,6 +188,16 @@ The VPN feature runs `ssh -D` as a child process, creating a local SOCKS5 proxy 
 - Private keys, passphrases and passwords are stored in the Keychain. A key is written to a temporary file (mode `600`) only while connecting and is deleted as soon as login completes.
 - Host keys are pinned in the app's own `known_hosts`. If a server's fingerprint changes, the connection is refused until you choose **Forget server**.
 
+### Vault Sync
+
+Sends files from this Mac to a vaultvid server. Full guide, security notes and troubleshooting: [docs/VAULT_SYNC.md](docs/VAULT_SYNC.md).
+
+1. On the server: `vaultvid serve <vault> --addr 127.0.0.1:8765 --enable-upload --require-session` and `vaultvid token create <vault> --name my-mac --role uploader`.
+2. In **Settings → Vault** choose *Through an SSH tunnel* (server address, user, key; the port vaultvid listens on) or *Directly over HTTPS* (address, and confirm the certificate fingerprint if it is self-signed). Paste the token and press **Test connection**.
+3. Open the **Vault** tab, choose files or a folder (or drop them), check the **Preview** and send. Mode is *copy* by default; *move* and delete-after-upload are separate switches.
+
+The token and session live only in the macOS Keychain. Plain `http://` is only ever used to `127.0.0.1` inside the tunnel.
+
 ### Browser (Beta)
 
 Select **Browser (Beta)** in the toolbar segmented control. The browser starts on a blank page.
@@ -212,6 +229,8 @@ The browser is experimental. It is gated by **Settings → General → Experimen
 | Default download folder | `~/Downloads/Pathfinder` (change in Settings) |
 | App data (`yt-dlp` binary, queue, presets, ad filter lists, pinned SSH host keys) | `~/Library/Application Support/Pathfinder/` |
 | VPN secrets (key, passphrase, password) | macOS Keychain, service `com.pathfinder.vpn` |
+| Vault token, session, SSH secrets | macOS Keychain, service `com.pathfinder.vault` |
+| Vault Sync ledger (queue and history) | `~/Library/Application Support/Pathfinder/vault-ledger.sqlite` |
 | Preferences | `UserDefaults` (`com.pathfinder.Pathfinder`) |
 | Browser cookies and site data | `~/Library/WebKit/com.pathfinder.Pathfinder` |
 
@@ -220,6 +239,7 @@ The browser is experimental. It is gated by **Settings → General → Experimen
 - **No telemetry.** The app contains no analytics or tracking of its own.
 - **Network activity** is limited to: the sites you download from or browse, the `yt-dlp` updater (if enabled), the ad filter lists on `easylist.to`, and — when the VPN is connected — a request to `api.ipify.org` through the tunnel to display your exit IP.
 - The filter-list download does not go through the VPN tunnel.
+- **Vault Sync** talks only to the server you configure. Files are sent over an SSH tunnel or HTTPS and encrypted by the server on receipt; delete-after-upload is not a secure erase. Details in [docs/VAULT_SYNC.md](docs/VAULT_SYNC.md#security-what-is-and-is-not-protected).
 - The VPN is only as private as the server you point it at; your server operator can see the traffic that exits through it.
 - The app is not sandboxed (it runs user-installed binaries). Review the entitlements in [`Pathfinder.entitlements`](Pathfinder/Resources/Pathfinder.entitlements) before distributing.
 - The site-mute feature calls an internal WebKit selector (`_setPageMuted:`). It is looked up at runtime and the button disables itself if it is unavailable. Replace it with a public mechanism before any App Store submission.
@@ -235,6 +255,7 @@ Pathfinder/
 │   ├── Models/              Download options, video info, lists, presets
 │   ├── Services/            yt-dlp service, queue, SSH tunnel, Keychain, helpers
 │   ├── Stores/              Settings and VPN settings
+│   ├── Vault/               Vault Sync: client, sessions, uploader, ledger, queue, BLAKE3
 │   ├── Browser/             In-app browser, ad blocker, filter lists
 │   ├── Views/               SwiftUI views (Simple, Advanced tabs, VPN, Settings)
 │   ├── Utilities/           Process runner
@@ -261,6 +282,14 @@ Run a subset with `--filter`; some suites touch the network. The live suite need
 ```bash
 LIVE=1 swift test --filter LiveTests
 ```
+
+Vault Sync tests (`Vault*Tests`) use an in-memory fake server and run with the normal suite. The integration tests run the real client against a real `vaultvid serve` on 127.0.0.1 with a throw-away vault, and are skipped unless enabled (release mode keeps the hashing fast):
+
+```bash
+VAULT_INTEGRATION=1 swift test -c release -Xswiftc -enable-testing --filter VaultIntegrationTests
+```
+
+The SSH-tunnel variant additionally needs a throw-away `sshd` on a loopback port (see the test's header comment) and `CFFIXED_USER_HOME` pointing at a scratch directory.
 
 The EasyList conversion test is skipped unless you point it at a local copy of the list:
 
@@ -296,6 +325,7 @@ swift scripts/make-icon.swift      # draws design/AppIcon-1024.png
 | Downloads fail with "VPN is turned on but not connected" | Reconnect the VPN or turn the switch off |
 | A site breaks in the browser | Turn the shield off for that session; some sites do not tolerate content blocking |
 | Ads still appear in the browser | The built-in blocking is rule-based and cannot match every ad. Hover over the shield to confirm the filter lists are active |
+| Vault: "Uploads are switched off" / token or role errors / server unreachable | See the table in [docs/VAULT_SYNC.md](docs/VAULT_SYNC.md#troubleshooting) |
 | App crashes at launch after a custom build | Make sure the `.bundle` resource folders were copied into `Contents/Resources` |
 
 ## Known limitations
@@ -305,6 +335,7 @@ swift scripts/make-icon.swift      # draws design/AppIcon-1024.png
 - Ad blocking uses WebKit content-blocker rules; it is not as thorough as a full browser-level blocker, and YouTube may change its player at any time.
 - The in-app browser is experimental: no tabs, bookmarks or history, and no extension support.
 - DRM-protected streams cannot be downloaded.
+- Vault Sync: one direction (Mac → vault), no folder-to-collection mapping yet, no start-at-login for watching, and it needs a vaultvid server with `--enable-upload`.
 - macOS only.
 
 ## Legal

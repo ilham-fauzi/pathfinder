@@ -9,6 +9,7 @@ struct ContentView: View {
     @Environment(PresetManager.self) private var presetManager
     @Environment(AppUpdater.self) private var updater
     @Environment(PlayerModel.self) private var player
+    @Environment(VaultSettings.self) private var vaultSettings
     @State private var showVPN = false
     
     var body: some View {
@@ -19,6 +20,8 @@ struct ContentView: View {
                 BrowserView()
             } else if appState.section == .player {
                 PlayerTabView()
+            } else if appState.section == .vault {
+                VaultSyncView()
             } else if appState.section == .settings {
                 SettingsView()
             } else if appState.mode == .simple {
@@ -59,6 +62,7 @@ struct ContentView: View {
                     if settingsStore.showBrowserTab {
                         FlatTab(title: "Browser", tag: .browser, selection: $state.section)
                     }
+                    FlatTab(title: "Vault", tag: .vault, selection: $state.section)
                     FlatTab(title: "Settings", tag: .settings, selection: $state.section)
                 }
             }

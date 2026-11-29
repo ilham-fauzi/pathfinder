@@ -27,6 +27,8 @@ final class TrayController: NSObject {
     /// Shown under the link field when a pasted link can't be downloaded.
     var linkError: String?
     /// A downloadable link sitting in the clipboard, offered as a one-click card.
+    /// Vault Sync, shown as a short status row in the panel.
+    @ObservationIgnored let vault: VaultSyncManager
     private(set) var clipboardLink: String?
     /// A download finished while the panel was closed (green dot on the icon).
     private var hasUnseenCompletion = false
@@ -39,7 +41,8 @@ final class TrayController: NSObject {
     @ObservationIgnored private var lastNotifiedLink: String?
     @ObservationIgnored private var quitWindow: NSWindow?
 
-    init(appState: AppState, queue: QueueManager, settings: SettingsStore, clipboard: ClipboardMonitor) {
+    init(appState: AppState, queue: QueueManager, settings: SettingsStore, clipboard: ClipboardMonitor, vault: VaultSyncManager) {
+        self.vault = vault
         self.appState = appState
         self.queue = queue
         self.settings = settings
@@ -59,7 +62,8 @@ final class TrayController: NSObject {
         let host = NSHostingController(rootView: TrayPopoverView()
             .environment(self)
             .environment(queue)
-            .environment(settings))
+            .environment(settings)
+            .environment(vault))
         host.sizingOptions = [.preferredContentSize]
         popover.contentViewController = host
 

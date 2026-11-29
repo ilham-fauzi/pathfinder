@@ -7,7 +7,7 @@ enum Notifier {
 
     /// Notification kinds; each has its own action buttons.
     enum Category: String, CaseIterable {
-        case linkCopied, completed, failed, trayHint, updateAvailable
+        case linkCopied, completed, failed, trayHint, updateAvailable, vault
     }
 
     enum Action {

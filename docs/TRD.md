@@ -87,6 +87,28 @@ struct QualityOption: Identifiable {
 - Setting `false` persists across a new `SettingsStore` instance.
 - Snapshot/UI check: with `false`, no `AsyncImage` in the video box.
 
+## 4b. Vault Sync (v0.3.0)
+
+Sources in `Pathfinder/Vault/`; guide in [VAULT_SYNC.md](VAULT_SYNC.md).
+
+| Part | Role |
+|---|---|
+| `VaultAddress`, `VaultError` | Address validation (plain HTTP only to loopback) and user-facing errors |
+| `VaultClient` | Own `URLSession` (no cookies/cache), TLS pin delegate (fingerprint or system trust; mismatch reports the seen fingerprint) |
+| `VaultSession` (actor) | device token → access/refresh, silent refresh, single in-flight renewal, Keychain persistence before use |
+| `VaultAPI` | Upload endpoints; renews the session once on 401 |
+| `VaultUploader` | Hash, declare/resume, piece loop (`pread`, constant memory), 409 resolution, backoff, change detection, finish polling |
+| `VaultLedger` | SQLite (WAL, FULL sync) queue + history |
+| `VaultDeletionPolicy` | Pure function deciding whether an original may be removed; `VaultFileRemover` does Trash/permanent |
+| `VaultSyncManager` (@MainActor) | Queue state machine, concurrency, pause/resume, recovery, outage handling, deferred deletes, watch, notifications |
+| `VaultScanner`, `VaultFilter`, `VaultWatcher` | Recursive scan without symlinks, filters/temp-file detection, FSEvents + stability tracker |
+| `LiveVaultTransport` | A second `SSHTunnelManager` using `-L` (the manager was generalised with `SSHTunnelConfig` and `TunnelForward`; the VPN still uses `-D`) |
+| `Blake3` | Streaming BLAKE3, official test vectors |
+
+State machine per file: `pending → uploading → done | duplicate | failed | changed`; `uploading → pending` on outage (waits, retries by itself); `paused` by the user; `done|duplicate → deleted` in move mode. The server's `GET /uploads/{id}` offset is the only source of truth for position.
+
+Tests: `Vault*Tests` against an in-memory fake server (`FakeVault`, a `URLProtocol`); `VaultIntegrationTests` against a real local vaultvid (round trip compared with `vaultvid verify`/`get`, resume after server stop, duplicates, limits, revoked token, TLS pin, memory), and `VaultSSHTunnelIntegrationTests` through a throw-away local sshd.
+
 ## 5. Command building
 `CommandBuilder` composes `DownloadOptions.toArgs()` + quality selector + `-P <dir>` + the progress/print flags above. Per-row Download builds a `DownloadOptions` copy so Advanced settings still apply.
 

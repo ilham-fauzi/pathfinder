@@ -37,7 +37,44 @@ private func isLocalPortOpen(_ port: Int) -> Bool {
     return result == 0
 }
 
-/// Runs `ssh -D` as a child process to give yt-dlp and the in-app browser a SOCKS proxy that exits through
+/// What the tunnel manager needs to know about a server. The VPN feature and Vault Sync each have their own
+/// instance with their own host, port and credentials, so one never touches the other's tunnel.
+protocol SSHTunnelConfig: AnyObject {
+    var host: String { get }
+    var sshPort: Int { get }
+    var username: String { get }
+    var localPort: Int { get }
+    var authMethod: VPNAuthMethod { get }
+    var localKeyPath: String { get }
+    var proxyURL: String { get }
+    var missingField: String? { get }
+    /// nil: a SOCKS proxy (VPN). A port: forward the local port to that port on the server's own loopback (Vault Sync).
+    var forwardRemotePort: Int? { get }
+    func secret(_ kind: TunnelSecret) -> String?
+}
+
+enum TunnelSecret { case privateKey, passphrase, password, localKeyPassphrase }
+
+/// What the ssh connection forwards: a SOCKS proxy (VPN), or one local port to a port on the server (Vault Sync).
+enum TunnelForward: Equatable {
+    case socks
+    /// `-L 127.0.0.1:<local>:127.0.0.1:<remote>`: the server's own loopback port, nothing else.
+    case local(remotePort: Int)
+}
+
+extension VPNSettings: SSHTunnelConfig {
+    var forwardRemotePort: Int? { nil }
+    func secret(_ kind: TunnelSecret) -> String? {
+        switch kind {
+        case .privateKey: return KeychainStore.get(Account.privateKey)
+        case .passphrase: return KeychainStore.get(Account.passphrase)
+        case .password: return KeychainStore.get(Account.password)
+        case .localKeyPassphrase: return KeychainStore.get(Account.localKeyPassphrase)
+        }
+    }
+}
+
+/// Runs `ssh -D` (or `-L`) as a child process to give yt-dlp and the in-app browser a SOCKS proxy that exits through
 /// the user's own server. The rest of the Mac's network is untouched.
 @Observable
 @MainActor
@@ -52,7 +89,10 @@ final class SSHTunnelManager {
     var testResult: String?
     private(set) var isTesting = false
 
-    @ObservationIgnored let settings: VPNSettings
+    @ObservationIgnored let settings: any SSHTunnelConfig
+    @ObservationIgnored var forward: TunnelForward { settings.forwardRemotePort.map { .local(remotePort: $0) } ?? .socks }
+    /// The VPN feature's settings (the VPN screens only ever see the tunnel built from them).
+    var vpnSettings: VPNSettings { settings as! VPNSettings }
     /// Called with (vpn required, proxy URL when connected) whenever either changes.
     @ObservationIgnored var onUpdate: ((Bool, String?) -> Void)?
 
@@ -63,7 +103,7 @@ final class SSHTunnelManager {
     @ObservationIgnored private var reconnectAttempts = 0
     @ObservationIgnored private var output = OutputCollector()
 
-    init(settings: VPNSettings) {
+    init(settings: any SSHTunnelConfig) {
         self.settings = settings
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                object: nil, queue: .main) { [weak self] _ in
@@ -203,9 +243,10 @@ final class SSHTunnelManager {
             if isLocalPortOpen(port) {
                 cleanupTemp()   // the key file is no longer needed once logged in
                 reconnectAttempts = 0
-                let ip = await fetchExitIP()
+                // A port forward has no exit IP to look up; the server's answer to the first request is the check.
+                let ip = forward == .socks ? await fetchExitIP() : nil
                 guard sessionID == session, process?.isRunning == true else { return }
-                status = .connected(exitIP: ip, verified: ip != nil)
+                status = .connected(exitIP: ip, verified: forward == .socks ? ip != nil : true)
                 return
             }
         }
@@ -263,7 +304,7 @@ final class SSHTunnelManager {
             guard parts.count == 2, parts[0] == "1" else { continue }
             let command = String(parts[1])
             guard command.hasPrefix("/usr/bin/ssh "), command.contains(knownHostsPath),
-                  command.contains("-D 127.0.0.1:\(port)") else { continue }
+                  command.contains(forwardArguments.joined(separator: " ")) else { continue }
             kill(pid, SIGTERM)
         }
     }
@@ -277,6 +318,13 @@ final class SSHTunnelManager {
         return base
     }
     private var knownHostsPath: String { supportDir.appendingPathComponent("known_hosts").path }
+
+    private var forwardArguments: [String] {
+        switch forward {
+        case .socks: return ["-D", "127.0.0.1:\(settings.localPort)"]
+        case .local(let remote): return ["-L", "127.0.0.1:\(settings.localPort):127.0.0.1:\(remote)"]
+        }
+    }
 
     private func hostPattern(_ host: String) -> String {
         settings.sshPort == 22 ? host : "[\(host)]:\(settings.sshPort)"
@@ -300,8 +348,8 @@ final class SSHTunnelManager {
             "-o", "NumberOfPasswordPrompts=1",
             "-o", "ControlMaster=no", "-o", "ControlPath=none",
             "-p", "\(settings.sshPort)",
-            "-N", "-D", "127.0.0.1:\(settings.localPort)",
-        ]
+            "-N",
+        ] + forwardArguments
         var secret: String?
 
         switch settings.authMethod {
@@ -313,9 +361,9 @@ final class SSHTunnelManager {
             // Keep ssh-agent and the macOS keychain, so a key unlocked with `ssh-add --apple-use-keychain` needs no prompt.
             args += ["-i", path, "-o", "IdentitiesOnly=yes", "-o", "PreferredAuthentications=publickey",
                      "-o", "UseKeychain=yes", "-o", "AddKeysToAgent=no"]
-            secret = KeychainStore.get(VPNSettings.Account.localKeyPassphrase)
+            secret = settings.secret(.localKeyPassphrase)
         case .key:
-            guard let key = KeychainStore.get(VPNSettings.Account.privateKey) else {
+            guard let key = settings.secret(.privateKey) else {
                 throw TunnelError.message("No private key is saved.")
             }
             let keyPath = dir.appendingPathComponent("id").path
@@ -324,9 +372,9 @@ final class SSHTunnelManager {
             }
             args += ["-i", keyPath, "-o", "IdentitiesOnly=yes", "-o", "PreferredAuthentications=publickey",
                      "-o", "IdentityAgent=none"]
-            secret = KeychainStore.get(VPNSettings.Account.passphrase)
+            secret = settings.secret(.passphrase)
         case .password:
-            guard let pw = KeychainStore.get(VPNSettings.Account.password) else {
+            guard let pw = settings.secret(.password) else {
                 throw TunnelError.message("No password is saved.")
             }
             args += ["-o", "PreferredAuthentications=password,keyboard-interactive", "-o", "PubkeyAuthentication=no",

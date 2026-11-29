@@ -55,6 +55,19 @@ Home → (paste/clipboard suggestion) → Analyze → Results (Video | Audio onl
   3. The value survives app restart.
   4. Changing it in Settings updates an open video box live.
 
+### Vault Sync (v0.3.0)
+
+| ID | Requirement | Priority |
+|---|---|---|
+| F18 | Send files from the Mac to a vaultvid vault (one direction), over an SSH tunnel or pinned HTTPS, with an uploader token kept in the Keychain | P1 |
+| F19 | Resumable, constant-memory uploads of large files with progress, speed, ETA, pause/resume/cancel, concurrency 1–3 and a speed limit | P1 |
+| F20 | Copy mode by default; optional move mode that deletes the original (Trash by default) only after the server confirmed the exact bytes and the file is unchanged | P1 |
+| F21 | Local ledger (history, duplicate detection, restart recovery) with "Forget history" | P1 |
+| F22 | One-off sync with preview, watched folders, and "send after download", with filters | P1 |
+| F23 | Menu bar status and pause/resume, notifications per batch, log without secrets | P2 |
+
+Out of scope: two-way sync, deleting in the vault, folder-to-collection mapping, a web dashboard. See [VAULT_SYNC.md](VAULT_SYNC.md).
+
 ## 6. Non-functional requirements
 - Responsive: UI never blocks during analysis or download.
 - Accessibility: labeled controls, ≥4.5:1 text contrast in both themes, full keyboard navigation, VoiceOver labels on icon-only buttons.

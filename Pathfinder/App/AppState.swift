@@ -55,7 +55,7 @@ struct ListingState {
 
 /// Top-level tab: the downloader, the player, the experimental browser, or the settings.
 enum AppSection: String, CaseIterable, Identifiable {
-    case downloader, player, browser, settings
+    case downloader, player, browser, vault, settings
     var id: String { rawValue }
 }
 

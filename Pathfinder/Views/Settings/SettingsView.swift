@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, output, player, binaries, tunnel, about
+    case general, output, player, binaries, tunnel, vault, about
 
     var id: String { rawValue }
 
@@ -13,6 +13,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .player: return "Player"
         case .binaries: return "Binaries"
         case .tunnel: return "SSH Tunnel"
+        case .vault: return "Vault"
         case .about: return "About"
         }
     }
@@ -24,6 +25,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .player: return "play.rectangle"
         case .binaries: return "terminal"
         case .tunnel: return "network.badge.shield.half.filled"
+        case .vault: return "externaldrive.badge.icloud"
         case .about: return "info.circle"
         }
     }
@@ -83,6 +85,7 @@ struct SettingsView: View {
         case .player: PlayerSettingsTab()
         case .binaries: BinariesSettingsTab()
         case .tunnel: VPNSettingsView()
+        case .vault: VaultSettingsView()
         case .about: AboutSettingsTab()
         }
     }
@@ -205,9 +208,11 @@ struct BinariesSettingsTab: View {
 
 struct OutputSettingsTab: View {
     @Environment(SettingsStore.self) private var settings
+    @Environment(VaultSettings.self) private var vaultSettings
     
     var body: some View {
         @Bindable var s = settings
+        @Bindable var vaultSettings = vaultSettings
         Form {
             TextField("Default Output Template", text: $s.defaultOutputTemplate)
             Button("Template Variables Reference") {
@@ -224,6 +229,14 @@ struct OutputSettingsTab: View {
                 Text("Finished video and audio files")
             } footer: {
                 FileNamingExamples()
+            }
+            Section {
+                Toggle("Send to the vault after a download finishes", isOn: $vaultSettings.sendAfterDownload)
+            } header: {
+                Text("Vault")
+            } footer: {
+                Text(vaultSettings.isConfigured ? "Finished downloads are queued in Vault Sync (copy or move, as set in Settings > Vault)."
+                     : "Set up a vault in Settings > Vault first.").font(.caption)
             }
         }
         .formStyle(.grouped)

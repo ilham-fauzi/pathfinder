@@ -42,6 +42,8 @@ struct PathfinderApp: App {
     @State private var tray: TrayController
     @State private var player: PlayerModel
     @State private var updater = AppUpdater()
+    @State private var vaultSettings: VaultSettings
+    @State private var vault: VaultSyncManager
 
     // MARK: - Init
 
@@ -63,9 +65,19 @@ struct PathfinderApp: App {
             Task { await service.setVPN(required: required, proxy: proxy) }
             Task { @MainActor in browser.applyProxy(required: required, port: vpnSettings.localPort) }
         }
+        let vaultSettings = VaultSettings()
+        let (vault, _) = try! VaultSyncManager.live(settings: vaultSettings, logs: logs, notificationsEnabled: { settings.showNotifications })
+        queue.onCompletedAlso = { item in
+            guard vaultSettings.sendAfterDownload, vaultSettings.isConfigured, let path = item.outputPath else { return }
+            vault.enqueueDownloaded(path: path, realExtension: item.realExtension)
+        }
+        vault.start()
+        vault.configureWatch(folders: vaultSettings.watchFolders, enabled: vaultSettings.watchEnabled && vaultSettings.isConfigured)
+        _vaultSettings = State(initialValue: vaultSettings)
+        _vault = State(initialValue: vault)
         let player = PlayerModel(settings: settings)
         player.showTab = { appState.section = .player }
-        let tray = TrayController(appState: appState, queue: queue, settings: settings, clipboard: clipboard)
+        let tray = TrayController(appState: appState, queue: queue, settings: settings, clipboard: clipboard, vault: vault)
         TrayController.shared = tray
         _tray = State(initialValue: tray)
         _player = State(initialValue: player)
@@ -104,6 +116,8 @@ struct PathfinderApp: App {
                 .environment(browser)
                 .environment(player)
                 .environment(updater)
+                .environment(vaultSettings)
+                .environment(vault)
                 .preferredColorScheme(settingsStore.appearance.colorScheme)
                 .frame(minWidth: windowMinimum.width, minHeight: windowMinimum.height)
                 .background(WindowSizer(minimum: windowMinimum))
