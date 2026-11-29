@@ -53,7 +53,7 @@ extension VaultSyncManager {
     /// Wire the manager for the app: settings, Keychain credentials, TLS pinning, tunnel, notifications, log.
     static func live(settings: VaultSettings, logs: LogStore, notificationsEnabled: @escaping () -> Bool) throws -> (VaultSyncManager, LiveVaultTransport) {
         let transport = LiveVaultTransport(settings: settings)
-        let client = VaultClient(baseURL: { try settings.baseURL() }, pin: { settings.pinnedFingerprint.isEmpty ? nil : settings.pinnedFingerprint })
+        let client = VaultClient(baseURL: { try VaultConnectionConfig.baseURL() }, pin: { VaultConnectionConfig.pin() })
         let session = VaultSession(client: client, store: settings.credentialStore)
         let manager = VaultSyncManager(ledger: try VaultLedger(url: VaultLedger.defaultURL), api: VaultAPI(client: client, session: session),
                                        transport: transport, options: { settings.options })

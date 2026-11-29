@@ -136,15 +136,7 @@ final class VaultSettings {
     // MARK: Connection helpers
 
     /// The base URL requests go to right now.
-    func baseURL() throws -> URL {
-        switch mode {
-        case .sshTunnel: return VaultAddress.tunnelURL(localPort: tunnel.localPort)
-        case .https:
-            let url = try VaultAddress.validate(address)
-            guard url.scheme == "https" else { throw VaultError.invalidAddress("Direct connections must use https://. For plain http, use the SSH tunnel.") }
-            return url
-        }
-    }
+    func baseURL() throws -> URL { try VaultConnectionConfig.baseURL() }
 
     var isConfigured: Bool {
         guard hasToken else { return false }
@@ -171,4 +163,25 @@ final class VaultSettings {
     }
 
     var credentialStore: VaultCredentialStore { credentials }
+}
+
+/// What the HTTP client needs from the settings, read straight from UserDefaults (which is thread-safe), so the
+/// client can ask from any thread without touching the main-actor settings object.
+enum VaultConnectionConfig {
+    static func baseURL(_ d: UserDefaults = .standard) throws -> URL {
+        let mode = VaultConnectionMode(rawValue: d.string(forKey: "vault.mode") ?? "") ?? .sshTunnel
+        switch mode {
+        case .sshTunnel:
+            return VaultAddress.tunnelURL(localPort: d.object(forKey: "vault.ssh.localPort") as? Int ?? 18765)
+        case .https:
+            let url = try VaultAddress.validate(d.string(forKey: "vault.address") ?? "")
+            guard url.scheme == "https" else { throw VaultError.invalidAddress("Direct connections must use https://. For plain http, use the SSH tunnel.") }
+            return url
+        }
+    }
+
+    static func pin(_ d: UserDefaults = .standard) -> String? {
+        let p = d.string(forKey: "vault.pin") ?? ""
+        return p.isEmpty ? nil : p
+    }
 }
