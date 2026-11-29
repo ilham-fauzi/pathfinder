@@ -416,6 +416,8 @@ final class VaultSSHTunnelIntegrationTests: XCTestCase {
         try keys.write(to: support.appendingPathComponent("known_hosts"))
 
         let d = UserDefaults.standard
+        let keys = ["vault.mode", "vault.ssh.host", "vault.ssh.port", "vault.ssh.user", "vault.ssh.localPort", "vault.ssh.remotePort", "vault.ssh.auth", "vault.ssh.keyPath"]
+        defer { keys.forEach { d.removeObject(forKey: $0) } }    // preferences are not redirected by CFFIXED_USER_HOME: leave nothing behind
         d.set("sshTunnel", forKey: "vault.mode"); d.set("127.0.0.1", forKey: "vault.ssh.host"); d.set(sshPort, forKey: "vault.ssh.port")
         d.set(NSUserName(), forKey: "vault.ssh.user"); d.set(localPort, forKey: "vault.ssh.localPort"); d.set(remote, forKey: "vault.ssh.remotePort")
         d.set("localKey", forKey: "vault.ssh.auth"); d.set(env["VAULT_SSH_KEY"]!, forKey: "vault.ssh.keyPath")
