@@ -254,6 +254,68 @@ final class BrowserTests: XCTestCase {
         try await WKContentRuleListStore.default().removeContentRuleList(forIdentifier: "ydl-test-rules")
     }
 
+    func testAntiAdblockHostMatching() {
+        for host in ["vidmoly.biz", "vidmoly.me", "www.vidmoly.net", "embed.vidmoly.to", "VIDMOLY.biz"] {
+            XCTAssertTrue(AdBlocker.isAntiAdblockHost(host), host)
+        }
+        for host in ["kaidrama.com", "zumivids.com", "notvidmoly.biz", "vidmoly.biz.evil.com", "example.com/vidmoly.biz", "youtube.com", ""] {
+            XCTAssertFalse(AdBlocker.isAntiAdblockHost(host), host)
+        }
+    }
+
+    @MainActor
+    private func runAntiAdblock(host: String) async throws -> (fetchOK: Bool, offsetHeight: Int, display: String, wallHidden: Bool) {
+        let config = WKWebViewConfiguration()
+        // Stand-in for a content blocker: ad-server requests fail. It runs first, so the script wraps this fetch.
+        config.userContentController.addUserScript(WKUserScript(
+            source: "window.fetch = function () { return Promise.reject(new TypeError('blocked')); };",
+            injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        config.userContentController.addUserScript(WKUserScript(
+            source: AdBlocker.antiAdblockScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 300), configuration: config)
+        view.loadHTMLString("<html><head><style>.text-ad{display:none!important}</style></head><body><div id='w'></div></body></html>",
+                            baseURL: URL(string: "https://\(host)/embed"))
+        for _ in 0..<50 where view.isLoading { try await Task.sleep(for: .milliseconds(100)) }
+        let result = try await view.callAsyncJavaScript("""
+        let ok = true;
+        try { await fetch('https://googleads.g.doubleclick.net/pagead/id', { method: 'HEAD', mode: 'no-cors' }); } catch (e) { ok = false; }
+        const b = document.createElement('div');
+        b.className = 'pub_300x250 text-ad';
+        document.body.appendChild(b);
+        const wall = document.createElement('div');
+        wall.id = 'x-adb-root';
+        wall.textContent = 'wall';
+        document.body.appendChild(wall);
+        document.body.style.overflow = 'hidden';
+        return [ok, b.offsetHeight, getComputedStyle(b).display, getComputedStyle(wall).display === 'none', getComputedStyle(document.body).overflow];
+        """, contentWorld: .page) as? [Any]
+        let r = try XCTUnwrap(result)
+        return ((r[0] as? NSNumber)?.boolValue ?? false, (r[1] as? NSNumber)?.intValue ?? -1,
+                r[2] as? String ?? "", (r[3] as? NSNumber)?.boolValue ?? false)
+    }
+
+    @MainActor
+    func testAntiAdblockScriptActsOnVidmolyOnly() async throws {
+        let on = try await runAntiAdblock(host: "vidmoly.biz")
+        XCTAssertTrue(on.fetchOK)
+        XCTAssertGreaterThan(on.offsetHeight, 0)
+        XCTAssertEqual(on.display, "block")
+        XCTAssertTrue(on.wallHidden)
+
+        let off = try await runAntiAdblock(host: "example.com")
+        XCTAssertFalse(off.fetchOK, "other sites must keep failing ad probes")
+        XCTAssertEqual(off.display, "none")
+        XCTAssertFalse(off.wallHidden)
+    }
+
+    @MainActor
+    func testAntiAdblockScriptCompiles() async throws {
+        let view = WKWebView(frame: .zero)
+        let result = try await view.callAsyncJavaScript("new Function(src); return true", arguments: ["src": AdBlocker.antiAdblockScript],
+                                                         contentWorld: .page) as? Bool
+        XCTAssertEqual(result, true)
+    }
+
     func testAddressResolution() {
         XCTAssertEqual(BrowserModel.resolve("example.com/a")?.absoluteString, "https://example.com/a")
         XCTAssertEqual(BrowserModel.resolve("http://example.com")?.absoluteString, "http://example.com")

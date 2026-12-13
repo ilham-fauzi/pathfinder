@@ -87,6 +87,77 @@ enum AdBlocker {
     })();
     """#
 
+    /// Hosts of the Vidmoly video player (and its mirrors). Only here does `antiAdblockScript` do anything.
+    static let antiAdblockHostPattern = #"(^|\.)vidmoly\.(biz|me|net|to|com|ru|cc|tv|org|xyz|[a-z]{2})$"#
+
+    /// True when `host` is a Vidmoly player host, the same test the script makes in the page.
+    static func isAntiAdblockHost(_ host: String) -> Bool {
+        host.lowercased().range(of: antiAdblockHostPattern, options: .regularExpression) != nil
+    }
+
+    /// Runs before the page's own scripts, in every frame, but only acts on Vidmoly player pages. That player shows an
+    /// "AdBlock Detected" wall when (1) a HEAD request to the Google ad server fails or (2) a bait `div` with ad-like
+    /// class names is hidden or has no size. Ads stay blocked: this answers those two probes as if no blocker were
+    /// present, and hides the wall as a last resort. Nothing outside the probes is touched.
+    static let antiAdblockScript = #"""
+    (() => {
+      if (!/\#(antiAdblockHostPattern)/.test(location.hostname)) return;
+      if (window.__pfAntiAdblock) return;
+      window.__pfAntiAdblock = true;
+
+      // 1. The ad-server probe resolves instead of failing. No request is sent.
+      const origFetch = window.fetch;
+      if (typeof origFetch === 'function') {
+        window.fetch = function (input, init) {
+          try {
+            const url = typeof input === 'string' ? input : (input && input.url) || String(input);
+            if (/^(https?:)?\/\/googleads\.g\.doubleclick\.net\//i.test(url)) {
+              return Promise.resolve(new Response(null, { status: 200 }));
+            }
+          } catch (e) {}
+          return origFetch.apply(this, arguments);
+        };
+      }
+
+      // 2. Bait elements (only those with the ad-like class names) report a normal size and style.
+      const BAIT = /(^|\s)(pub_300x250m?|pub_728x90|text-ads?|textAd|text_ads?|text-ad-links)(\s|$)/;
+      const isBait = (el) => {
+        try { return el instanceof Element && BAIT.test(el.getAttribute('class') || ''); } catch (e) { return false; }
+      };
+      const patch = (name, fake) => {
+        const d = Object.getOwnPropertyDescriptor(HTMLElement.prototype, name);
+        if (!d || !d.get) return;
+        Object.defineProperty(HTMLElement.prototype, name, {
+          configurable: true, enumerable: d.enumerable,
+          get() { const v = d.get.call(this); return isBait(this) ? fake(this, v) : v; },
+        });
+      };
+      patch('offsetParent', (el, v) => v || document.body);
+      patch('offsetHeight', (el, v) => v || 1);
+      patch('offsetWidth', (el, v) => v || 1);
+      patch('offsetLeft', (el, v) => v || -9999);
+      const origComputed = window.getComputedStyle;
+      window.getComputedStyle = function (el) {
+        const real = origComputed.apply(this, arguments);
+        if (!isBait(el)) return real;
+        const fixed = { display: 'block', visibility: 'visible', opacity: '1' };
+        return new Proxy(real, {
+          get(t, k) {
+            if (typeof k === 'string' && k in fixed) return fixed[k];
+            if (k === 'getPropertyValue') return (n) => (n in fixed ? fixed[n] : t.getPropertyValue(n));
+            const v = Reflect.get(t, k, t);
+            return typeof v === 'function' ? v.bind(t) : v;
+          },
+        });
+      };
+
+      // 3. Safety net: if the wall is shown anyway, keep it hidden and let the page scroll.
+      const style = document.createElement('style');
+      style.textContent = '#x-adb-root{display:none!important}body:has(#x-adb-root){overflow:visible!important}';
+      (document.head || document.documentElement).appendChild(style);
+    })();
+    """#
+
     /// Every blocking rule that does not name a resource type also matched the page's own address, so a site could
     /// refuse to open. Limit those rules to what a page loads (scripts, images, frames, pop-ups…), never the page
     /// itself. Ads stay blocked; the site still opens. Rules that hide elements are left alone.

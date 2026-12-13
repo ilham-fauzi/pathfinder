@@ -37,7 +37,11 @@ struct BrowserView: View {
     @State private var checkingStreams = false
     @State private var showQualities = false
     @State private var qualities: [BrowserModel.StreamQuality]?
-    @FocusState private var addressFocused: Bool
+    @State private var addressFocused = false
+    @State private var initialFocusTask: Task<Void, Never>?
+    /// Narrow window: the action button drops its label. Measured from the bar's width, never from its content,
+    /// so typing can't swap the bar (a swap would drop the address field's focus).
+    @State private var compactBar = false
     @State private var tabToClose: BrowserTab?
     @State private var sideHover = false
     @State private var sideCollapseTask: Task<Void, Never>?
@@ -128,9 +132,9 @@ struct BrowserView: View {
             syncAddress()
             watchPageClicks()
             browser.onDownloadStream = { sendStream($0) }
-            if browser.currentURL == nil { addressFocused = true }
+            focusAddressSoon()
         }
-        .onDisappear { stopWatchingPageClicks() }
+        .onDisappear { stopWatchingPageClicks(); initialFocusTask?.cancel() }
         .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
             menuTracking(true)
             // A menu listing the page's streams is open: look for ones the sniffer missed, so they appear in it.
@@ -140,8 +144,9 @@ struct BrowserView: View {
         .onChange(of: browser.currentURL) { _, _ in if !addressFocused { syncAddress() } }
         .onChange(of: browser.selectedTabID) { _, _ in
             syncAddress()
-            if browser.currentURL == nil { addressFocused = true }
+            focusAddressSoon()
         }
+        .onChange(of: addressFocused) { _, now in browser.addressEditing = now }
         .confirmationDialog("A stream download is using this tab", isPresented: Binding(
             get: { tabToClose != nil }, set: { if !$0 { tabToClose = nil } })) {
             Button("Close Tab", role: .destructive) { if let tab = tabToClose { browser.closeTab(tab.id) } }
@@ -416,10 +421,8 @@ struct BrowserView: View {
 
     /// Drops the button labels when the window is narrow.
     private var bar: some View {
-        ViewThatFits(in: .horizontal) {
-            barContent(compact: false)
-            barContent(compact: true)
-        }
+        barContent(compact: compactBar)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { compactBar = $0 < 880 }
     }
 
     /// Read from the observed setting, so the placeholder follows a change at once.
@@ -455,10 +458,10 @@ struct BrowserView: View {
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .help("Search engine: \(engineName). Click to change.")
                 .accessibilityLabel("Search engine")
-                TextField("Search with \(engineName) or enter an address", text: $address)
-                    .textFieldStyle(.plain)
-                    .focused($addressFocused)
-                    .onSubmit { open(address); addressFocused = false }
+                AddressField(text: $address, focused: $addressFocused,
+                             placeholder: "Search with \(engineName) or enter an address") {
+                    open(address); addressFocused = false
+                }
             }
             .padding(.horizontal, 12).frame(minWidth: 140, minHeight: 36, maxHeight: 36)
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
@@ -757,6 +760,20 @@ struct BrowserView: View {
                                        expectedSeconds: stream.type == .direct ? expectedSeconds : nil)
             browser.statusMessage = message
                 ?? "Added to Downloads: \(pageTitle.isEmpty ? stream.displayName : pageTitle). You can keep browsing."
+        }
+    }
+
+    /// A new, empty tab starts with the cursor in the address bar. Asked a moment late: right at appearance the page
+    /// view is still being attached and the window is still settling.
+    private func focusAddressSoon() {
+        initialFocusTask?.cancel()
+        guard browser.currentURL == nil else { return }
+        initialFocusTask = Task { @MainActor in
+            try? await Task.sleep(for: AddressFocus.initialDelay)
+            guard !Task.isCancelled,
+                  AddressFocus.shouldGiveInitialFocus(hasPage: browser.currentURL != nil, alreadyFocused: addressFocused)
+            else { return }
+            addressFocused = true
         }
     }
 
