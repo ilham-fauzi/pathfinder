@@ -816,6 +816,8 @@ final class BrowserModel: NSObject {
 
         controller.addUserScript(WKUserScript(source: AdBlocker.youTubeScript, injectionTime: .atDocumentStart,
                                               forMainFrameOnly: false))
+        controller.addUserScript(WKUserScript(source: AdBlocker.antiAdblockScript, injectionTime: .atDocumentStart,
+                                              forMainFrameOnly: false))
         let store = WKContentRuleListStore.default()!
         do {
             if let builtIn = try await store.compileContentRuleList(
