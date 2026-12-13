@@ -52,8 +52,9 @@ struct AddressField: NSViewRepresentable {
 
     func updateNSView(_ field: AddressTextField, context: Context) {
         context.coordinator.parent = self
+        // Never rewrite the text while it is being edited and already matches: that would drop the selection.
         if field.stringValue != text { field.stringValue = text }
-        field.placeholderString = placeholder
+        if field.placeholderString != placeholder { field.placeholderString = placeholder }
         let isFocused = field.isFocused
         if focused != isFocused {
             // Never change the responder chain in the middle of a view update.
@@ -117,9 +118,27 @@ final class AddressTextField: NSTextField {
         onFocusChange?(false)
     }
 
+    private var mouseUpMonitor: Any?
+
+    /// The click that gives the field focus selects the whole address, and the selection has to survive the rest
+    /// of that click: letting NSTextField run its own mouse tracking puts the insertion point where the pointer
+    /// landed when the button comes up, which drops the selection. So that first click is handled here and not
+    /// passed on; clicks while the field already has focus are normal (cursor, drag to select).
     override func mouseDown(with event: NSEvent) {
-        let alreadyEditing = isFocused
-        super.mouseDown(with: event)   // tracks the click and puts the cursor where it landed
-        if AddressFocus.selectsAllOnClick(alreadyEditing: alreadyEditing) { currentEditor()?.selectAll(nil) }
+        guard isEnabled, AddressFocus.selectsAllOnClick(alreadyEditing: isFocused),
+              window?.makeFirstResponder(self) == true else {
+            super.mouseDown(with: event)
+            return
+        }
+        currentEditor()?.selectAll(nil)
+        // Safety net: select again once this click's mouse-up has been handled.
+        if let old = mouseUpMonitor { NSEvent.removeMonitor(old) }
+        mouseUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
+            DispatchQueue.main.async { self?.currentEditor()?.selectAll(nil) }
+            if let monitor = self?.mouseUpMonitor { NSEvent.removeMonitor(monitor) }
+            self?.mouseUpMonitor = nil
+            return event
+        }
     }
+
 }
