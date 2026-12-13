@@ -270,6 +270,8 @@ final class BrowserModel: NSObject {
     @ObservationIgnored weak var queue: QueueManager?
     @ObservationIgnored var activeDownloads: [ObjectIdentifier: ActiveDownload] = [:]
     var vpnBlocking = false
+    /// Set by the address bar while it has the keyboard focus (the pages read it to not steal it).
+    @ObservationIgnored var addressEditing = false
     /// SOCKS port of the SSH tunnel while it is required (parallel downloads go through it too).
     @ObservationIgnored private var socksPort: Int?
     /// Every site starts muted unless the user unmutes it. Per-site choices are remembered between launches.
@@ -512,6 +514,7 @@ final class BrowserModel: NSObject {
         view.navigationDelegate = self
         view.uiDelegate = self
         let tab = BrowserTab(webView: view)
+        view.isAddressEditing = { [weak self] in self?.addressEditing ?? false }
         view.extraMenuItems = { [weak self, weak tab] in
             guard let self, let tab else { return [] }
             return PageMenu.items(streams: tab.detectedStreams, underCursor: tab.menuVideoSource,

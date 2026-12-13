@@ -83,6 +83,16 @@ final class ClosureMenuItem: NSMenuItem {
 /// A tab's web view: adds the page's streams to WebKit's own right-click menu.
 final class PageWebView: WKWebView {
     var extraMenuItems: (() -> [NSMenuItem])?
+    /// Whether the address bar is being edited. While it is, the page may not take the keyboard focus on its own
+    /// (attaching to the window, finishing a load); a click or a key from the person still can.
+    var isAddressEditing: () -> Bool = { false }
+
+    override func becomeFirstResponder() -> Bool {
+        guard AddressFocus.webViewMayTakeFocus(addressEditing: isAddressEditing(), event: NSApp.currentEvent?.type) else {
+            return false
+        }
+        return super.becomeFirstResponder()
+    }
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
