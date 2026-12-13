@@ -69,9 +69,10 @@ final class AddressFocusTests: XCTestCase {
                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: count, pressure: 1)!
     }
 
-    /// A click on an unfocused field gives it focus and selects the whole address, and that selection is still there
-    /// after the run loop has turned (the earlier version lost it when the click finished).
-    func testClickKeepsSelectionThenSecondClickPlacesCursor() async throws {
+    /// AppKit makes the field first responder and then delivers the mouse-down in the same run loop turn. That click
+    /// must leave the whole address selected, also after the turn, and must not be handed to NSTextField's own
+    /// tracking (which put the insertion point back at the pointer and dropped the selection).
+    func testClickThatGivesFocusKeepsTheWholeAddressSelected() async throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 100),
                               styleMask: [.titled], backing: .buffered, defer: false)
         let field = AddressTextField(frame: NSRect(x: 10, y: 10, width: 300, height: 24))
@@ -81,15 +82,11 @@ final class AddressFocusTests: XCTestCase {
         let point = field.convert(NSPoint(x: 150, y: 12), to: nil)
         let full = NSRange(location: 0, length: field.stringValue.count)
 
+        XCTAssertTrue(window.makeFirstResponder(field))   // what the window does first
         field.mouseDown(with: click(.leftMouseDown, in: window, at: point))
+        XCTAssertEqual(field.currentEditor()?.selectedRange, full)
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertTrue(field.isFocused)
         XCTAssertEqual(field.currentEditor()?.selectedRange, full)
-
-        // Programmatically drop the selection the way a plain click inside the focused field would.
-        field.currentEditor()?.selectedRange = NSRange(location: 5, length: 0)
-        try await Task.sleep(for: .milliseconds(150))
-        XCTAssertNotEqual(field.currentEditor()?.selectedRange, full)
-        XCTAssertEqual(field.currentEditor()?.selectedRange.length, 0)
     }
 }

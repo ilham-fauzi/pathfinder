@@ -103,12 +103,22 @@ final class AddressTextField: NSTextField {
         return window.firstResponder === editor
     }
 
+    /// True from the moment this field becomes first responder until the run loop turns. AppKit makes the field
+    /// first responder *before* it calls `mouseDown`, in the same turn, so inside `mouseDown` the field always looks
+    /// focused already; this flag is how a click that gave the field focus is told from a click in a field that
+    /// already had it (focus given by code or Tab is long past by the time of a later click).
+    private var justBecameFirstResponder = false
+
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
         if ok {
             onFocusChange?(true)
-            // Focus given by code or by Tab: select the address, once the field editor is in place.
-            DispatchQueue.main.async { [weak self] in self?.currentEditor()?.selectAll(nil) }
+            justBecameFirstResponder = true
+            DispatchQueue.main.async { [weak self] in
+                self?.justBecameFirstResponder = false
+                // Select the address (focus from code or Tab; for a click this repeats what mouseDown did).
+                self?.currentEditor()?.selectAll(nil)
+            }
         }
         return ok
     }
@@ -121,12 +131,13 @@ final class AddressTextField: NSTextField {
     private var mouseUpMonitor: Any?
 
     /// The click that gives the field focus selects the whole address, and the selection has to survive the rest
-    /// of that click: letting NSTextField run its own mouse tracking puts the insertion point where the pointer
-    /// landed when the button comes up, which drops the selection. So that first click is handled here and not
-    /// passed on; clicks while the field already has focus are normal (cursor, drag to select).
+    /// of that click: NSTextField's own mouse tracking runs until the button comes up and then puts the insertion
+    /// point where the pointer is, which drops the selection. So that first click is handled here and not passed
+    /// on; clicks in a field that already had focus are normal (cursor, drag to select).
     override func mouseDown(with event: NSEvent) {
-        guard isEnabled, AddressFocus.selectsAllOnClick(alreadyEditing: isFocused),
-              window?.makeFirstResponder(self) == true else {
+        let first = justBecameFirstResponder
+        justBecameFirstResponder = false
+        guard isEnabled, AddressFocus.selectsAllOnClick(alreadyEditing: !first), currentEditor() != nil else {
             super.mouseDown(with: event)
             return
         }
@@ -140,5 +151,4 @@ final class AddressTextField: NSTextField {
             return event
         }
     }
-
 }
